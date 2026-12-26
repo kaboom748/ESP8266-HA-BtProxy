@@ -1,0 +1,100 @@
+# ESPHome 2026.6.5, D1 mini. Encrypted native API and password-protected OTA.
+# Keep both local components. See README.md for setup and required secrets.
+esphome:
+  name: ble-8266
+  friendly_name: "BLE 8266"
+  platformio_options:
+    board_build.f_cpu: 160000000L
+    build_unflags:
+      - -DPIO_FRAMEWORK_ARDUINO_LWIP2_HIGHER_BANDWIDTH_LOW_FLASH
+  build_flags:
+    - -DPIO_FRAMEWORK_ARDUINO_MMU_CACHE16_IRAM48
+    # Use the 536-byte TCP MSS profile for both the headers and lwIP binary.
+    - -DPIO_FRAMEWORK_ARDUINO_LWIP2_LOW_MEMORY_LOW_FLASH
+
+esp8266:
+  board: d1_mini
+  restore_from_flash: true
+  framework:
+    version: 3.1.2
+
+external_components:
+  - source: github://kaboom748/ESP8266-HA-BtProxy@main
+    refresh: 0d
+    components: [ble8266, bluetooth_proxy]
+
+wifi:
+  networks:
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
+      hidden: false
+  fast_connect: true
+  power_save_mode: none
+
+logger:
+  baud_rate: 115200
+  level: INFO
+  tx_buffer_size: 256
+
+# Keep the encrypted Home Assistant API enabled on this ESP8266.
+# Leave web_server disabled to preserve heap for Bluetooth.
+api:
+  reboot_timeout: 0s
+  max_connections: 1
+  max_send_queue: 3
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+ble8266:
+  id: proxy_radio
+  # Minimum delay between cycles. Wi-Fi and radio setup add time.
+  interval_ms: 1
+  # Maximum trigger wait on one advertising channel, in microseconds.
+  scan_window_us: 10000
+  rssi_offset_db: 0
+  # All diagnostics below are optional. Counts exclude missed air packets.
+  advertisements:
+    name: "BLE advertisements received"
+  bthome:
+    name: "BTHome advertisements received"
+  forwarded:
+    name: "BLE advertisements forwarded"
+  dropped:
+    name: "BLE forwarding failures"
+  windows:
+    name: "Radio windows"
+  errors:
+    name: "Radio errors"
+  radio_busy:
+    name: "Radio deferrals"
+  reduced_windows:
+    name: "Reduced BLE scan windows"
+  memory_holds:
+    name: "Low memory scan deferrals"
+  wifi_losses:
+    name: "Wi-Fi disconnections"
+  min_free_block:
+    name: "Largest free block (15 s minimum)"
+  free_memory:
+    name: "Free heap"
+  subscribed:
+    name: "BLE subscriber connected"
+    device_class: connectivity
+  memory_protection:
+    name: "Memory protection (limited features)"
+    device_class: problem
+    icon: mdi:shield-alert
+
+sensor:
+  - platform: wifi_signal
+    name: "Wi-Fi signal"
+    update_interval: 15s
+    entity_category: diagnostic
+
+bluetooth_proxy:
+  # Only passive reception is supported. The component rejects true.
+  active: false
