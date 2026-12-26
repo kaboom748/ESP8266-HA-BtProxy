@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""PlatformIO pre:ble8266_e20.py. Patch only the generated ESP8266 linker file."""
+from pathlib import Path
+import re
+
+Import("env")  # Provided by SCons.
+
+# Anchor the complete symbol name to exclude the earlier _dport0_data_start.
+_START = re.compile(r"^[ \t]*_data_start\s*=\s*ABSOLUTE\(\.\);[ \t]*$", re.MULTILINE)
+_BANK = """
+    KEEP(*(.ble8266_bank))
+    ASSERT(ABSOLUTE(ble8266_bank) == 0x3ffe8000, "E20 bank misplaced");
+    ASSERT(ABSOLUTE(.) == 0x3fff0008, "E20 bank size mismatch");
+    . = ALIGN(16);"""
+_RATES = "*libnet80211.a:ieee80211_phy.o(.irom.text .irom.text.*)"
+
+
+def patch_e20(script):
+    starts = list(_START.finditer(script))
+    if len(starts) != 1:
+        raise RuntimeError("BLE8266: expected one _data_start in the Arduino linker script")
+    pos = starts[0].end()
+    # Some ESPHome versions already move the Wi-Fi rate tables into DRAM.
+    # Keep their rule after E20. Older PlatformIO builds need the rule here.
+    if _RATES in script and (script.count(_RATES) != 1 or script.index(_RATES) < pos):
+        raise RuntimeError("BLE8266: unexpected Wi-Fi rate table placement")
+    if ".ble8266_bank" in script:
+        if (script.count(".ble8266_bank") != 1 or not script.startswith(_BANK, pos)
+                or _RATES not in script):
+            raise RuntimeError("BLE8266: conflicting E20 linker rule. Clean the build directory.")
+        return script
+    extra = _BANK if _RATES in script else _BANK + "\n    " + _RATES
+    return script[:pos] + extra + script[pos:]
+
+
+def reserve_e20(source, target, env):
+    path = Path(env.subst("$BUILD_DIR")) / "ld" / "local.eagle.app.v6.common.ld"
+    original = path.read_text(encoding="utf-8")
+    patched = patch_e20(original)
+    if patched != original:
+        path.write_text(patched, encoding="utf-8")
+
+
+# Arduino declares the generated common script as a prerequisite of the ELF.
+env.Depends("$BUILD_DIR/${PROGNAME}.elf", "$PROJECT_DIR/ble8266_e20.py")
+env.AddPreAction("$BUILD_DIR/${PROGNAME}.elf", reserve_e20)
